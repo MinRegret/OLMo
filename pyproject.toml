@@ -23,7 +23,7 @@ dependencies = [
     "tokenizers",
     "packaging",
     "cached_path>=1.6.2",
-    "transformers",
+    "transformers>=4.39,<5",
     "importlib_resources",
 ]
 

@@ -150,6 +150,10 @@ class OLMoForCausalLM(PreTrainedModel, GenerationMixin):
     def prepare_inputs_for_generation(
         self, input_ids: torch.LongTensor, past_key_values: Optional[List[Tuple]] = None, **kwargs
     ):
+        # Transformers can pass an empty DynamicCache on the first step.
+        # It has layers but no keys yet, so the whole prompt is still needed.
+        if isinstance(past_key_values, Cache) and past_key_values.get_seq_length() == 0:
+            past_key_values = None
         if past_key_values:
             # This is because we want the model to only process the last generated token.
             input_ids = input_ids[:, -1:]

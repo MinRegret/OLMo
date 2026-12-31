@@ -81,6 +81,73 @@ class TestSTUModel:
             result = model.generate(prompt, max_steps=3, beam_size=1)
         torch.testing.assert_close(result.token_ids[:, 0], prefix[:, 3:])
 
+    @pytest.mark.parametrize("autocast", [False, True])
+    def test_stu_filter_gradient(self, base_config, autocast):
+        torch.manual_seed(7)
+        base_config.stu_layer_schedule = "all"
+        base_config.stu_num_eigh = 4
+        model = OLMo(base_config, init_params=True).eval()
+        stu = model.transformer.blocks[0].stu
+        assert stu.phi.dtype == torch.bfloat16
+        assert stu.M_filters.dtype == torch.float32
+
+        with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast):
+            logits = model(torch.tensor([[1, 2, 3]])).logits
+            loss = logits.float().square().mean()
+        loss.backward()
+        grad = stu.M_filters.grad
+        assert grad is not None and torch.isfinite(grad).all() and grad.norm() > 0
+
+    @torch.no_grad()
+    def test_stu_beam_scores_match_full_sequence(self, base_config):
+        torch.manual_seed(7)
+        base_config.stu_layer_schedule = "attention_last"
+        base_config.stu_num_eigh = 4
+        base_config.eos_token_id = 999
+        model = OLMo(base_config, init_params=True).eval()
+        prompt = torch.tensor([[1, 2, 3], [4, 5, 6]])
+        result = model.generate(
+            prompt, attention_mask=torch.ones_like(prompt), min_steps=3, max_steps=3, beam_size=2
+        )
+
+        # Score each beam independently, including its full convolution history.
+        for tokens, score in zip(result.token_ids.unbind(1), result.scores.unbind(1)):
+            prefix = torch.cat((prompt, tokens[:, :-1]), dim=1)
+            logits = model(prefix).logits[:, prompt.size(1) - 1 :]
+            log_probs = logits.log_softmax(-1).gather(-1, tokens.unsqueeze(-1))
+            torch.testing.assert_close(score, log_probs.squeeze(-1).sum(-1))
+
+    @pytest.mark.parametrize("schedule", [None, "all", "alternating"])
+    @torch.no_grad()
+    def test_hf_generation_matches_full_prefix(self, base_config, schedule):
+        from hf_olmo import OLMoConfig, OLMoForCausalLM
+
+        torch.manual_seed(7)
+        base_config.stu_layer_schedule = schedule
+        base_config.stu_num_eigh = 4
+        base_config.block_group_size = 2
+        base_config.eos_token_id = 999
+        base_config.pad_token_id = 998
+        model = OLMo(base_config, init_params=True).eval()
+        wrapped = OLMoForCausalLM(OLMoConfig(**base_config.asdict()), model=model).eval()
+        prompt = torch.tensor([[1, 2, 3]])
+        prefix = prompt
+        cached = model(prompt, use_cache=True)
+        assert (cached.attn_key_values is None) == (schedule is not None)
+        if schedule is not None:
+            with pytest.raises(ValueError, match="full prefix"):
+                model(prompt, past_key_values=[None] * base_config.n_layers)
+        result = wrapped.generate(
+            prompt, use_cache=True, do_sample=False, max_new_tokens=3,
+            return_dict_in_generate=True, output_scores=True,
+        )
+        assert len(result.scores) == 3
+        for scores in result.scores:
+            expected = model(prefix).logits[:, -1]
+            torch.testing.assert_close(scores, expected, atol=1e-5, rtol=1e-5)
+            prefix = torch.cat((prefix, expected.argmax(-1, keepdim=True)), dim=1)
+        torch.testing.assert_close(result.sequences, prefix)
+
     def test_model_without_stu(self, base_config):
         """Test that model works without STU layers."""
         model = OLMo(base_config, init_params=True)
@@ -125,8 +192,8 @@ class TestSTUModel:
         assert model is not None
         
         # Verify alternating pattern
-        from olmo.stu import OLMoSTUBlock
         from olmo.model import OLMoSequentialBlock
+        from olmo.stu import OLMoSTUBlock
         
         if base_config.block_group_size == 1:
             for i, block in enumerate(model.transformer.blocks):
@@ -152,8 +219,8 @@ class TestSTUModel:
         assert model is not None
         
         # Verify pattern: STU for all but last
-        from olmo.stu import OLMoSTUBlock
         from olmo.model import OLMoSequentialBlock
+        from olmo.stu import OLMoSTUBlock
         
         if base_config.block_group_size == 1:
             for i, block in enumerate(model.transformer.blocks):

@@ -1347,6 +1347,13 @@ class OLMo(nn.Module):
         """
         output_hidden_states = output_hidden_states if output_hidden_states is not None else False
 
+        # A partial attention cache would lose the STU convolution history.
+        # Return no cache so generation clients keep sending the full prefix.
+        if self.__stu_phi is not None:
+            if past_key_values is not None:
+                raise ValueError("STU layers require the full prefix without past_key_values")
+            use_cache = False
+
         if past_key_values:
             assert len(past_key_values) == self.config.n_layers
 
@@ -1469,12 +1476,8 @@ class OLMo(nn.Module):
                     )
 
                 if attn_key_values is not None:
-                    # STU blocks return None for cache, so only append if cache exists
-                    if cache is not None:
-                        attn_key_values.append(cache)
-                    else:
-                        # For STU blocks, append None to maintain index alignment
-                        attn_key_values.append(None)
+                    assert cache is not None
+                    attn_key_values.append(cache)
         else:
             for group_idx, block_group in enumerate(self.transformer.block_groups):
                 if output_hidden_states:
@@ -1745,28 +1748,18 @@ class OLMo(nn.Module):
             past_key_values: List[Tuple[torch.Tensor, torch.Tensor]],
         ) -> Dict[str, torch.Tensor]:
             out = {}
-            for i, kv in enumerate(past_key_values):
-                # Skip None values (from STU layers)
-                if kv is not None:
-                    key, value = kv
-                    out[f"past_key_{i}"] = key
-                    out[f"past_value_{i}"] = value
+            for i, (key, value) in enumerate(past_key_values):
+                out[f"past_key_{i}"] = key
+                out[f"past_value_{i}"] = value
             return out
 
         def unflatten_past_key_values(
             past_key_values: Dict[str, torch.Tensor],
         ) -> List[Tuple[torch.Tensor, torch.Tensor]]:
-            out = []
-            for i in range(self.config.n_layers):
-                # Check if this layer has cached keys (STU layers don't)
-                if f"past_key_{i}" in past_key_values:
-                    past_key = past_key_values[f"past_key_{i}"]
-                    past_value = past_key_values[f"past_value_{i}"]
-                    out.append((past_key, past_value))
-                else:
-                    # STU layer - append None
-                    out.append(None)
-            return out
+            return [
+                (past_key_values[f"past_key_{i}"], past_key_values[f"past_value_{i}"])
+                for i in range(self.config.n_layers)
+            ]
 
         # A KV cache cannot represent the convolution history. Carry the
         # prefix through beam reordering whenever spectral layers are present.
