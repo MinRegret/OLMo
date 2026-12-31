@@ -1,3 +1,33 @@
+# MinRegret’s OLMo research archive
+
+This public fork of [AI2’s OLMo](https://github.com/allenai/OLMo) preserves MinRegret’s early
+Spectral Transform Unit (STU) experiments. Active development has moved to a separate
+research repository. The original upstream README follows below.
+
+## Reproducing a legacy checkpoint
+
+Use the revision recorded for the run, its saved `config.yaml`, the original weights and
+the same precision. [`be3b2b45`](https://github.com/MinRegret/OLMo/tree/be3b2b45ad1522385a23615eb1fa15e3087bff84)
+is the final code revision of this fork. For a local copy of that reference version, run
+
+```sh
+git clone https://github.com/MinRegret/OLMo.git
+cd OLMo
+git switch --detach be3b2b45ad1522385a23615eb1fa15e3087bff84
+```
+
+**STU sandwich checkpoints require the original architecture.** With
+`stu_enable_mlp_sandwich: true`, this fork’s [STU block](olmo/stu.py) applies a separate
+feed-forward residual after the sandwich. Later implementations can omit that residual
+even with the same configuration. In a native checkpoint, look for `stu_mlp_in_proj.weight`
+and `stu_mlp_out_proj.weight` alongside `ff_proj.weight` and `ff_out.weight` in the same
+STU block. Ignoring unmatched weights with `strict=False` changes the model’s predictions.
+
+The [sequence preconditioning experiment](https://github.com/MinRegret/OLMo/pull/2)
+remains on its original branch. It was never merged into `main`.
+
+---
+
 <div align="center">
   <!-- <img src="https://github.com/allenai/OLMo/assets/8812459/774ac485-a535-4768-8f7c-db7be20f5cc3" width="300"/> -->
   <img src="https://allenai.org/olmo/olmo-7b-animation.gif" alt="OLMo Logo" width="800" style="margin-left:'auto' margin-right:'auto' display:'block'"/>
