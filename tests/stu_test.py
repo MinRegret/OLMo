@@ -65,6 +65,22 @@ class TestSTUModel:
             include_bias=False,
         )
 
+    @pytest.mark.parametrize("schedule", ["all", "alternating"])
+    def test_generation_matches_full_prefix(self, base_config, schedule):
+        torch.manual_seed(7)
+        base_config.stu_layer_schedule = schedule
+        base_config.stu_num_eigh = 4
+        base_config.eos_token_id = 999
+        model = OLMo(base_config, init_params=True).eval()
+        prompt = torch.tensor([[1, 2, 3]])
+        prefix = prompt
+        with torch.no_grad():
+            for _ in range(3):
+                token = model(prefix).logits[:, -1].argmax(-1, keepdim=True)
+                prefix = torch.cat((prefix, token), dim=1)
+            result = model.generate(prompt, max_steps=3, beam_size=1)
+        torch.testing.assert_close(result.token_ids[:, 0], prefix[:, 3:])
+
     def test_model_without_stu(self, base_config):
         """Test that model works without STU layers."""
         model = OLMo(base_config, init_params=True)

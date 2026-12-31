@@ -1768,6 +1768,10 @@ class OLMo(nn.Module):
                     out.append(None)
             return out
 
+        # A KV cache cannot represent the convolution history. Carry the
+        # prefix through beam reordering whenever spectral layers are present.
+        cache_attention = self.__stu_phi is None
+
         def step(
             last_predictions: torch.Tensor, state: dict[str, torch.Tensor]
         ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
@@ -1777,8 +1781,10 @@ class OLMo(nn.Module):
             attention_bias = state.get("attention_bias")
 
             if tokens_generated > 0:
-                past_key_values = unflatten_past_key_values(state)
+                past_key_values = unflatten_past_key_values(state) if cache_attention else None
                 input_ids = last_predictions.unsqueeze(1)
+                if not cache_attention:
+                    input_ids = torch.cat((state["input_ids"], input_ids), dim=1)
                 if attention_mask is not None:
                     group_size = input_ids.shape[0]
                     attention_mask = torch.cat((attention_mask, attention_mask.new_ones((group_size, 1))), dim=-1)
@@ -1794,13 +1800,14 @@ class OLMo(nn.Module):
                 attention_mask=attention_mask,
                 attention_bias=attention_bias,
                 past_key_values=past_key_values,
-                use_cache=True,
+                use_cache=cache_attention,
                 last_logits_only=True,
             )
             log_probs = F.log_softmax(output.logits[:, -1, :], dim=-1)
 
             # Create new state.
-            state = flatten_past_key_values(output.attn_key_values)
+            state = (flatten_past_key_values(output.attn_key_values)
+                     if cache_attention else {"input_ids": input_ids})
             if attention_mask is not None:
                 state["attention_mask"] = attention_mask
             if attention_bias is not None:

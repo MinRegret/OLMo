@@ -197,7 +197,7 @@ class STU(nn.Module):
         if self.use_approx:
             # Contract inputs and filters over K and d_in dimensions, then convolve
             x_proj = x @ self.M_inputs
-            phi_proj = self.phi @ self.M_filters
+            phi_proj = self.phi.to(self.M_filters.dtype) @ self.M_filters
             spectral_plus, spectral_minus = convolve(
                 x_proj, phi_proj, self.n, self.use_approx
             )
