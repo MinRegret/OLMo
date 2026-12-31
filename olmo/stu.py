@@ -6,7 +6,8 @@ Adapted from the Flash-STU architecture.
 from __future__ import annotations
 
 import math
-from typing import Callable, Optional, Tuple
+from collections.abc import Callable
+from typing import Optional, Tuple
 
 import numpy as np
 import torch
@@ -267,8 +268,8 @@ class OLMoSTUBlock(nn.Module):
 
         # STU module
         self.stu_mlp_enabled = config.stu_enable_mlp_sandwich
-        self.stu_mlp_hidden_size: Optional[int]
-        self.stu_mlp_act: Optional[Activation]
+        self.stu_mlp_hidden_size: int | None
+        self.stu_mlp_act: Activation | None
 
         if self.stu_mlp_enabled:
             self.stu_mlp_hidden_size = (
@@ -323,7 +324,7 @@ class OLMoSTUBlock(nn.Module):
         )
         self.ff_out._is_residual = True  # type: ignore
 
-        self._activation_checkpoint_fn: Optional[Callable] = None
+        self._activation_checkpoint_fn: Callable | None = None
 
     def reset_parameters(self):
         """Initialize block parameters."""
@@ -366,7 +367,7 @@ class OLMoSTUBlock(nn.Module):
         init_normal(self.ff_out, ff_out_std, cutoff_factor)
 
         if self.stu_mlp_enabled:
-            stu_cutoff: Optional[float]
+            stu_cutoff: float | None
             if self.config.init_fn == "mitchell":
                 stu_out_std = 1 / math.sqrt(2 * self.stu_mlp_out_proj.in_features * (self.layer_id + 1))
                 stu_cutoff = self.config.init_cutoff_factor or 3.0
